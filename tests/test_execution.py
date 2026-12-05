@@ -279,7 +279,11 @@ def test_november_selloff_and_rebound_through_live_runner(monkeypatch, tmp_path,
 
     monkeypatch.setattr(runner, "build_market_data", lambda _: Market())
     monkeypatch.setattr(runner, "build_store", lambda: store)
-    monkeypatch.setattr(runner, "load_config", config)
+    def old_episode_only_config():
+        cfg = config()
+        cfg["lifecycle"]["enabled"] = False  # Legacy fixture has a $100 entry on $60k OHLC.
+        return cfg
+    monkeypatch.setattr(runner, "load_config", old_episode_only_config)
     monkeypatch.setattr(runner, "send", lambda decision: messages.append(format_decision(decision)))
     monkeypatch.setattr(
         runner, "evaluate_trend_signal",

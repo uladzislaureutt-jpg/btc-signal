@@ -145,10 +145,15 @@ base_breakout:
 # Informational alert after a sharp swing and a confirmed move against EMA200.
 countertrend_watch:
   enabled: true
-  min_prior_swing_atr: 3.0
-  min_recovery_atr: 2.5
-  min_momentum_atr: 1.5
-  min_close_breakout_atr: 0.25
+  min_prior_swing_atr: 2.5
+  min_recovery_atr: 1.5
+  min_momentum_atr: 0.9
+  min_close_breakout_atr: 0.20
+
+# Reporting only: never assume real orders were filled.
+lifecycle:
+  enabled: true
+  max_event_age_minutes: 75
 
 structure:
   fib_lookback_bars: 180

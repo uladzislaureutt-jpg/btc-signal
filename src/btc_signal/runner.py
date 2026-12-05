@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .config import load_config
+from .lifecycle import process_lifecycle, utc
 from .data import build_market_data
 from .storage import build_store
 from .strategy import Decision
-from .telegram import send
+from .telegram import send, send_lifecycle_event
 from .trend_live import episode_reset_status, evaluate_trend_signal
 
 
@@ -35,6 +36,19 @@ def run_once(dry_run: bool = False, notify_watch: bool = True) -> RunResult:
     if dry_run:
         return RunResult(decision=decision, duplicate=False, notified=False)
     store = build_store()
+    lifecycle_diagnostic = None
+    last_trade = None
+    if config.get("lifecycle", {}).get("enabled", False) and hasattr(store, "last_notified_trade"):
+        last_trade = store.last_notified_trade(
+            decision.timestamp,
+            int(config.get("structure", {}).get("episode_reset_lookback_hours", 720)),
+        )
+        if last_trade:
+            lifecycle_diagnostic = process_lifecycle(
+                store, last_trade, frames["4h"], config,
+                decision.timestamp, send_lifecycle_event,
+            )
+            decision.factors["lifecycle_monitor"] = lifecycle_diagnostic
     prior_record = store.most_recent_candle_before(decision.timestamp)
     if prior_record:
         current_closed = datetime.fromisoformat(decision.timestamp).astimezone(timezone.utc)
@@ -66,7 +80,16 @@ def run_once(dry_run: bool = False, notify_watch: bool = True) -> RunResult:
     reset_hours = int(structure_cfg.get("episode_reset_lookback_hours", 720))
     if not duplicate and decision.state in ("signal", "strong_signal") and decision.side:
         previous = store.most_recent_notified_signal(decision.timestamp, reset_hours)
-        if previous and previous["side"] == decision.side:
+        lifecycle_closed_before_current = bool(
+            last_trade and previous
+            and last_trade["side"] == previous["side"]
+            and utc(last_trade["candle_time"]) == utc(previous["candle_time"])
+            and lifecycle_diagnostic and lifecycle_diagnostic.get("complete")
+            and lifecycle_diagnostic.get("closed")
+            and lifecycle_diagnostic.get("terminal_event_time")
+            and utc(lifecycle_diagnostic["terminal_event_time"]) < utc(decision.timestamp)
+        )
+        if previous and previous["side"] == decision.side and not lifecycle_closed_before_current:
             reset = episode_reset_status(
                 frames["4h"],
                 previous["candle_time"],
@@ -88,7 +111,7 @@ def run_once(dry_run: bool = False, notify_watch: bool = True) -> RunResult:
                 decision.vetoes.append("same_direction_without_structural_reset")
                 decision.state = "neutral"
                 duplicate = store.seen(decision.dedup_key)
-        elif previous and previous["side"] != decision.side:
+        elif previous and previous["side"] != decision.side and not lifecycle_closed_before_current:
             last_time = datetime.fromisoformat(previous["candle_time"]).astimezone(timezone.utc)
             current_time = datetime.fromisoformat(decision.timestamp).astimezone(timezone.utc)
             hours_since_opposite = (current_time - last_time).total_seconds() / 3600.0

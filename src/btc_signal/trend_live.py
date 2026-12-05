@@ -252,8 +252,15 @@ def _countertrend_watch(frame: pd.DataFrame, config: dict, factors: dict) -> dic
     side = "long" if latest["close"] < latest["ema"] else "short"
     direction = 1 if side == "long" else -1
     recent_changes = frame["close"].tail(5).diff().dropna() * direction
-    # Alert on the first three directional closes, once per local swing.
-    if recent_changes.iloc[0] > 0 or not (recent_changes.iloc[1:] > 0).all():
+    if len(recent_changes) < 4:
+        return None
+    # First two directional closes, or the third if the two-bar threshold
+    # was not yet met. A pivot-based dedup key prevents same-swing repeats.
+    if recent_changes.iloc[-3] <= 0 and (recent_changes.iloc[-2:] > 0).all():
+        consecutive = 2
+    elif recent_changes.iloc[-4] <= 0 and (recent_changes.iloc[-3:] > 0).all():
+        consecutive = 3
+    else:
         return None
     setup = factors[f"early_{side}"]
     if (
@@ -263,7 +270,7 @@ def _countertrend_watch(frame: pd.DataFrame, config: dict, factors: dict) -> dic
         return None
 
     extreme_column, opposing_column = ("low", "high") if side == "long" else ("high", "low")
-    recent = frame.iloc[-4:-1]
+    recent = frame.iloc[-(consecutive + 2):-1]
     pivot = (recent[extreme_column] * direction).idxmin()
     pivot_price = float(frame.loc[pivot, extreme_column])
     if direction * (latest[extreme_column] - pivot_price) <= 0:
@@ -282,6 +289,8 @@ def _countertrend_watch(frame: pd.DataFrame, config: dict, factors: dict) -> dic
     return {
         "side": side,
         "pivot_price": pivot_price,
+        "pivot_candle_time": pd.Timestamp(pivot).isoformat(),
+        "directional_closes": consecutive,
         "prior_swing_atr": prior_swing_atr,
         "recovery_atr": recovery_atr,
     }
