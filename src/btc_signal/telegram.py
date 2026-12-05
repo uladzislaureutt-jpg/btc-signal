@@ -62,3 +62,51 @@ def send(decision: Decision, timeout: int = 20) -> None:
     )
     response.raise_for_status()
 
+
+
+def format_lifecycle_event(event: dict) -> str:
+    """Events are observed 4H price touches, never confirmed exchange fills."""
+    kind = event["event_type"]
+    data = event["payload"]
+    titles = {
+        "tp1": "TP1 — цена достигла ориентира",
+        "tp2": "TP2 — цена достигла ориентира",
+        "trailing_activated": "Трейлинг: условие активации подтверждено",
+        "initial_stop": "Касание уровня первоначального стопа",
+        "trailing_stop": "Касание уровня расчётного трейлинг-стопа",
+        "ambiguous_stop": "Стоп и цель внутри одной 4H-свечи",
+    }
+    title = titles.get(kind, kind)
+    level = data.get("level")
+    extra = (
+        "Порядок касания стопа и TP внутри свечи неизвестен."
+        if kind == "ambiguous_stop" else
+        "Это контроль ценовых уровней, а не подтверждение исполнения ордера."
+    )
+    return (
+        f"<b>BTCUSDT PERPETUAL · СОПРОВОЖДЕНИЕ</b>\n\n"
+        f"{title}\n"
+        f"Исходный сигнал: {data['side'].upper()} · {_money(data['entry'])}\n"
+        f"Контрольный уровень: {_money(level)}\n"
+        f"Свеча 4H: {event['candle_time']}\n"
+        f"Исходный сигнал от: {data['signal_time']}\n\n"
+        f"<i>{extra}</i>"
+    )
+
+
+def send_lifecycle_event(event: dict, timeout: int = 20) -> None:
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    if not token or not chat_id:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required")
+    response = requests.post(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        json={
+            "chat_id": chat_id,
+            "text": format_lifecycle_event(event),
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
