@@ -81,7 +81,7 @@ def replay_lifecycle(trade: dict, frame: pd.DataFrame, config: dict) -> tuple[li
         hit1 = high >= tp1 if side == "long" else low <= tp1
         hit2 = high >= tp2 if side == "long" else low <= tp2
         if stopped:
-            ambiguous = hit1 or hit2
+            ambiguous = (hit1 and "tp1" not in seen) or (hit2 and "tp2" not in seen)
             kind = "ambiguous_stop" if ambiguous else ("trailing_stop" if active else "initial_stop")
             emit(kind, when, level=active_stop, bar_high=high, bar_low=low,
                  tp1_touched=hit1, tp2_touched=hit2)
