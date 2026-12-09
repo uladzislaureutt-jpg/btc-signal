@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import requests
 
@@ -45,22 +46,44 @@ def format_decision(decision: Decision) -> str:
     )
 
 
-def send(decision: Decision, timeout: int = 20) -> None:
+def _post_message(text: str, timeout: int) -> None:
+    """Retry transient Telegram failures; never mark an unsuccessful send delivered.
+
+    A reset after Telegram accepts a message may still create a duplicate,
+    because sendMessage has no idempotency key. Attempts stay bounded.
+    """
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
         raise RuntimeError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required")
-    response = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={
-            "chat_id": chat_id,
-            "text": format_decision(decision),
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        },
-        timeout=timeout,
-    )
-    response.raise_for_status()
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    body = {"chat_id": chat_id, "text": text,
+            "parse_mode": "HTML", "disable_web_page_preview": True}
+    for attempt in range(3):
+        try:
+            response = requests.post(url, json=body, timeout=timeout)
+            response.raise_for_status()
+            return
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout, requests.exceptions.HTTPError) as exc:
+            retryable = isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
+            if isinstance(exc, requests.exceptions.HTTPError):
+                status = getattr(exc.response, "status_code", 0)
+                retryable = (status == 429 or 500 <= status <= 599)
+            if not retryable or attempt == 2:
+                raise
+            retry_after = 0.0
+            response = getattr(exc, "response", None)
+            if response is not None and getattr(response, "status_code", 0) == 429:
+                try:
+                    retry_after = min(5.0, max(0.0, float(response.headers.get("Retry-After", 0))))
+                except (TypeError, ValueError):
+                    pass
+            time.sleep(max(0.6 * (2 ** attempt), retry_after))
+
+
+def send(decision: Decision, timeout: int = 20) -> None:
+    _post_message(format_decision(decision), timeout)
 
 
 
@@ -95,18 +118,4 @@ def format_lifecycle_event(event: dict) -> str:
 
 
 def send_lifecycle_event(event: dict, timeout: int = 20) -> None:
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
-    if not token or not chat_id:
-        raise RuntimeError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required")
-    response = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={
-            "chat_id": chat_id,
-            "text": format_lifecycle_event(event),
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        },
-        timeout=timeout,
-    )
-    response.raise_for_status()
+    _post_message(format_lifecycle_event(event), timeout)
