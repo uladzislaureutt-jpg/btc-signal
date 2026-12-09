@@ -18,7 +18,7 @@ def recovery_frame():
     frame["atr"] = 1500.0
     # Pre-swing resistance: 8 ATR above the reversal low.
     frame.loc[frame.index[-13], "high"] = 57000.0
-    closes = [54000, 51500, 48000, 46000, 46300, 46600, 47000, 50550]
+    closes = [54000, 49500, 48000, 46000, 46300, 46600, 47000, 50550]
     for idx, close in zip(frame.index[-len(closes):], closes):
         frame.loc[idx, ["open", "close"]] = [close - 250, close]
         frame.loc[idx, "high"] = close + 250
