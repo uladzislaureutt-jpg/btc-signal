@@ -149,6 +149,25 @@ countertrend_watch:
   min_recovery_atr: 1.5
   min_momentum_atr: 0.9
   min_close_breakout_atr: 0.20
+  max_continuation_bars: 12
+
+# Separate live countertrend entry, with a stricter structure than WATCH.
+# This does NOT lift the slow-EMA restriction on ordinary EARLY LONG.
+countertrend_long:
+  enabled: true
+  min_directional_closes: 3
+  min_prior_swing_atr: 3.0
+  min_recovery_atr: 2.0
+  min_momentum_atr: 1.5
+  min_close_breakout_atr: 0.8
+  fast_ema_period: 20
+  min_ema20_separation_atr: 0.2
+  min_close_location: 0.65
+  max_entry_drift_atr: 0.35
+  stop_atr: 1.5
+  target_1_r: 1.25
+  target_2_r: 2.0
+  ema_resistance_buffer_atr: 0.2
 
 # Reporting only: never assume real orders were filled.
 lifecycle:

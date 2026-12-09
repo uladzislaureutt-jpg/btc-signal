@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import requests
+
 from .config import load_config
 from .lifecycle import process_lifecycle, utc
 from .data import build_market_data
@@ -44,10 +46,23 @@ def run_once(dry_run: bool = False, notify_watch: bool = True) -> RunResult:
             int(config.get("structure", {}).get("episode_reset_lookback_hours", 720)),
         )
         if last_trade:
-            lifecycle_diagnostic = process_lifecycle(
-                store, last_trade, frames["4h"], config,
-                decision.timestamp, send_lifecycle_event,
-            )
+            try:
+                lifecycle_diagnostic = process_lifecycle(
+                    store, last_trade, frames["4h"], config,
+                    decision.timestamp, send_lifecycle_event,
+                )
+            except (requests.RequestException, RuntimeError) as exc:
+                # Reporting failure must never prevent an independently
+                # validated entry signal from being calculated and sent.
+                lifecycle_diagnostic = {
+                    "complete": False, "reason": "lifecycle_delivery_failed",
+                    "exception_type": type(exc).__name__,
+                }
+                print(
+                    f"::warning::BTC lifecycle notification failed: {type(exc).__name__}. "
+                    "Trade-signal evaluation continues.",
+                    flush=True,
+                )
             decision.factors["lifecycle_monitor"] = lifecycle_diagnostic
     prior_record = store.most_recent_candle_before(decision.timestamp)
     if prior_record:
