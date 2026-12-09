@@ -244,56 +244,161 @@ def episode_reset_status(
 
 
 def _countertrend_watch(frame: pd.DataFrame, config: dict, factors: dict) -> dict | None:
+    """Watch a confirmed countertrend swing even when momentum arrives after bar 3.
+
+    The same preceding pivot is retained through consecutive directional closes
+    so Decision.dedup_key suppresses repeated alerts from one rebound.
+    """
     settings = config.get("countertrend_watch", {})
     if not settings.get("enabled", False):
         return None
-
     latest = frame.iloc[-1]
     side = "long" if latest["close"] < latest["ema"] else "short"
     direction = 1 if side == "long" else -1
-    recent_changes = frame["close"].tail(5).diff().dropna() * direction
-    if len(recent_changes) < 4:
+    max_bars = max(3, int(settings.get("max_continuation_bars", 12)))
+    if len(frame) < max_bars + 20:
         return None
-    # First two directional closes, or the third if the two-bar threshold
-    # was not yet met. A pivot-based dedup key prevents same-swing repeats.
-    if recent_changes.iloc[-3] <= 0 and (recent_changes.iloc[-2:] > 0).all():
-        consecutive = 2
-    elif recent_changes.iloc[-4] <= 0 and (recent_changes.iloc[-3:] > 0).all():
-        consecutive = 3
-    else:
+    streak = 0
+    changes = frame["close"].diff().iloc[-max_bars - 1:] * direction
+    for change in reversed(changes.iloc[1:].tolist()):
+        if change > 0:
+            streak += 1
+        else:
+            break
+    if streak < 2 or streak > max_bars:
         return None
     setup = factors[f"early_{side}"]
-    if (
-        setup["momentum_atr"] < float(settings["min_momentum_atr"])
-        or setup["close_breakout_atr"] < float(settings["min_close_breakout_atr"])
-    ):
+    if (setup["momentum_atr"] < float(settings["min_momentum_atr"])
+            or setup["close_breakout_atr"] < float(settings["min_close_breakout_atr"])):
         return None
 
-    extreme_column, opposing_column = ("low", "high") if side == "long" else ("high", "low")
-    recent = frame.iloc[-(consecutive + 2):-1]
-    pivot = (recent[extreme_column] * direction).idxmin()
-    pivot_price = float(frame.loc[pivot, extreme_column])
-    if direction * (latest[extreme_column] - pivot_price) <= 0:
+    extreme_col = "low" if side == "long" else "high"
+    opposing_col = "high" if side == "long" else "low"
+    # The first rising/falling close comes after base_idx; inspect at most two
+    # preceding bars to identify the swing pivot, never the current candle.
+    base_idx = len(frame) - streak - 1
+    pivot_candidates = frame.iloc[max(0, base_idx - 2):base_idx + 1]
+    pivot = (pivot_candidates[extreme_col] * direction).idxmin()
+    pivot_price = float(frame.loc[pivot, extreme_col])
+    before_pivot = frame.loc[:pivot].iloc[-19:-1]
+    if len(before_pivot) < 8:
         return None
-    before_pivot = frame.loc[:pivot].iloc[-7:-1]
-    if not frame.tail(10).index.to_series().diff().iloc[1:].eq(pd.Timedelta(hours=4)).all():
+    if not frame.tail(max_bars + 3).index.to_series().diff().iloc[1:].eq(pd.Timedelta(hours=4)).all():
         return None
-    prior_extreme = float((before_pivot[opposing_column] * direction).max())
+    prior_extreme = float((before_pivot[opposing_col] * direction).max())
     prior_swing_atr = (prior_extreme - direction * pivot_price) / latest["atr"]
     recovery_atr = direction * (latest["close"] - pivot_price) / latest["atr"]
-    if (
-        prior_swing_atr < float(settings["min_prior_swing_atr"])
-        or recovery_atr < float(settings["min_recovery_atr"])
-    ):
+    if (direction * (latest[extreme_col] - pivot_price) <= 0
+            or prior_swing_atr < float(settings["min_prior_swing_atr"])
+            or recovery_atr < float(settings["min_recovery_atr"])):
         return None
     return {
-        "side": side,
-        "pivot_price": pivot_price,
+        "side": side, "pivot_price": pivot_price,
         "pivot_candle_time": pd.Timestamp(pivot).isoformat(),
-        "directional_closes": consecutive,
+        "directional_closes": streak,
         "prior_swing_atr": prior_swing_atr,
         "recovery_atr": recovery_atr,
+        "confirmation_after_bar_three": streak > 3,
     }
+
+
+def _countertrend_long_entry(
+    frame: pd.DataFrame, config: dict, current_price: float,
+    watch: dict | None, factors: dict, signal_time: pd.Timestamp,
+    provider: str | None,
+) -> tuple[Decision | None, dict[str, object]]:
+    """Independent, conservative LONG below EMA200 (does not relax EARLY LONG).
+
+    A WATCH may be valid without a trade: risk, resistance room and a sustained
+    local trend reversal are mandatory to make an actionable entry.
+    """
+    cfg = config.get("countertrend_long", {})
+    result: dict[str, object] = {"eligible": False, "reasons": []}
+    if not cfg.get("enabled", False) or not watch or watch["side"] != "long":
+        result["reasons"] = ["no_long_watch"]
+        return None, result
+    last = frame.iloc[-1]
+    atr_value = float(last["atr"])
+    close, slow_ema = float(last["close"]), float(last["ema"])
+    if not np.isfinite(atr_value) or atr_value <= 0:
+        result["reasons"] = ["invalid_atr"]
+        return None, result
+    length = max(5, int(cfg.get("fast_ema_period", 20)))
+    fast_ema_value = float(ema(frame["close"], length).iloc[-1])
+    prior_high = float(frame["high"].iloc[-21:-1].max())
+    breakout_level = float(frame["close"].iloc[-7:-1].max())
+    break_atr = (close - breakout_level) / atr_value
+    momentum = float(factors["early_long"]["momentum_atr"])
+    spread = float(last["high"]) - float(last["low"])
+    close_location = (close - float(last["low"])) / spread if spread > 0 else 0.0
+    drift_atr = abs(current_price - close) / atr_value
+    risk = float(cfg.get("stop_atr", 1.5)) * atr_value
+    ceiling = min(prior_high, slow_ema - float(cfg.get("ema_resistance_buffer_atr", 0.20)) * atr_value)
+    room_r = (ceiling - current_price) / risk if risk > 0 else -1
+    result.update({
+        "fast_ema": fast_ema_value, "prior_20bar_high": prior_high,
+        "prior_close_high_6bar": breakout_level, "momentum_atr": momentum,
+        "breakout_atr": break_atr, "close_location": close_location,
+        "entry_drift_atr": drift_atr, "resistance_ceiling": ceiling,
+        "room_to_resistance_r": room_r, "risk": risk,
+        "recovery_atr": watch["recovery_atr"],
+        "directional_closes": watch["directional_closes"],
+        "pivot_candle_time": watch["pivot_candle_time"],
+    })
+    failed: list[str] = []
+    if close >= slow_ema:
+        failed.append("no_longer_countertrend")
+    if watch["directional_closes"] < int(cfg.get("min_directional_closes", 3)):
+        failed.append("insufficient_recovery_closes")
+    if watch["prior_swing_atr"] < float(cfg.get("min_prior_swing_atr", 3.0)):
+        failed.append("insufficient_prior_downswing")
+    if watch["recovery_atr"] < float(cfg.get("min_recovery_atr", 2.0)):
+        failed.append("insufficient_recovery")
+    if momentum < float(cfg.get("min_momentum_atr", 1.5)):
+        failed.append("insufficient_momentum")
+    if break_atr < float(cfg.get("min_close_breakout_atr", 0.8)):
+        failed.append("insufficient_breakout")
+    if close < fast_ema_value + float(cfg.get("min_ema20_separation_atr", 0.20)) * atr_value:
+        failed.append("below_fast_ema")
+    if close_location < float(cfg.get("min_close_location", 0.65)):
+        failed.append("weak_candle_close")
+    if drift_atr > float(cfg.get("max_entry_drift_atr", 0.35)) or current_price <= breakout_level:
+        failed.append("breakout_reclaimed_or_stale")
+    if room_r < float(cfg.get("target_2_r", 2.0)):
+        failed.append("insufficient_resistance_room")
+    result["reasons"] = failed
+    if failed:
+        return None, result
+
+    target1_r = float(cfg.get("target_1_r", 1.25))
+    target2_r = float(cfg.get("target_2_r", 2.0))
+    stop = current_price - risk
+    target_1 = current_price + target1_r * risk
+    target_2 = current_price + target2_r * risk
+    result["eligible"] = True
+    alert_factors = {
+        **factors,
+        "countertrend_watch": watch,
+        "countertrend_long": result,
+        "signal_type": {"value": "countertrend_reversal_long"},
+        "exit_plan": {
+            "mode": "atr_trailing",
+            "activation_atr": 1.0,
+            "activation_price": current_price + atr_value,
+            "trailing_distance_atr": float(config["trend_bidirectional"]["trailing_atr"]),
+            "target_1_is_reference": True,
+            "target_2_is_reference": True,
+        },
+    }
+    return Decision(
+        timestamp=signal_time.isoformat(), state="signal", side="long",
+        score=90, price=current_price, entry_low=current_price, entry_high=current_price,
+        stop=stop, target_1=target_1, target_2=target_2, rr=target2_r,
+        regime="countertrend_reversal_below_ema200",
+        level={"type": "countertrend_reversal", "bars": 6, "price": breakout_level},
+        factors=alert_factors, vetoes=[], provider=provider,
+        strategy_version=__version__,
+    ), result
 
 
 def _neutral(
@@ -632,6 +737,12 @@ def evaluate_trend_signal(
     }
     has_entry = any((long_signal, short_signal, fast_short_signal, fast_long_signal, crash_short_signal, crash_long_signal, base_short_signal, base_long_signal, early_short_signal, early_long_signal))
     watch = None if has_entry else _countertrend_watch(frame, config, base_factors)
+    countertrend_entry, countertrend_diagnostics = (
+        _countertrend_long_entry(frame, config, current_price, watch, base_factors, signal_time, provider)
+        if watch and watch["side"] == "long" else (None, None)
+    )
+    if countertrend_diagnostics is not None:
+        base_factors["countertrend_long"] = countertrend_diagnostics
     if not has_entry and watch is None:
         return _neutral(
             timestamp=signal_time.isoformat(),
@@ -655,6 +766,9 @@ def evaluate_trend_signal(
             vetoes=["stale_breakout" if has_entry else "stale_countertrend_watch"],
             factors=base_factors,
         )
+
+    if countertrend_entry is not None:
+        return countertrend_entry
 
     if watch is not None:
         decision = _neutral(
