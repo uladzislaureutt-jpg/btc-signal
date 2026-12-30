@@ -72,6 +72,9 @@ def assess_trend_breakout_quality(
     *, side: str, close: float, live_price: float, ema_value: float,
     atr_value: float, channel_level: float,
     extended_ema_distance_atr: float, extended_min_breakout_atr: float,
+    close_location: float | None = None,
+    shallow_breakout_max_depth_atr: float = 0.50,
+    shallow_breakout_max_close_location: float = 0.30,
 ) -> tuple[dict[str, float], list[str]]:
     """Reject a reclaimed Donchian break or a late, negligible new extreme.
 
@@ -88,12 +91,23 @@ def assess_trend_breakout_quality(
         "ema_distance_atr": ema_distance_atr,
         "extended_ema_distance_atr": extended_ema_distance_atr,
         "extended_min_breakout_atr": extended_min_breakout_atr,
+        "close_location": close_location,
+        "shallow_breakout_max_depth_atr": shallow_breakout_max_depth_atr,
+        "shallow_breakout_max_close_location": shallow_breakout_max_close_location,
     }
     vetoes: list[str] = []
     if live_depth_atr <= 0:
         vetoes.append("breakout_reclaimed_before_entry")
     if ema_distance_atr >= extended_ema_distance_atr and close_depth_atr < extended_min_breakout_atr:
         vetoes.append("overextended_shallow_breakout")
+    # A new 20-bar extreme is weak evidence if the candle closes with a
+    # large wick against the attempted breakout. Require a convincing close
+    # for shallow breaks; stronger breakouts retain their existing logic.
+    # Both directions use 0=closed at the breakout-side end of the candle.
+    if (close_location is not None
+            and 0 < close_depth_atr < shallow_breakout_max_depth_atr
+            and close_location > shallow_breakout_max_close_location):
+        vetoes.append("shallow_breakout_weak_close")
     return factors, vetoes
 
 def assess_exceptional_entry(
@@ -807,6 +821,9 @@ def evaluate_trend_signal(
             channel_level=values["prior_high"] if side == "long" else values["prior_low"],
             extended_ema_distance_atr=float(structure_cfg.get("extended_breakout_ema_distance_atr", 6.0)),
             extended_min_breakout_atr=float(structure_cfg.get("extended_breakout_min_depth_atr", 0.20)),
+            close_location=(exception_long if side == "long" else exception_short)["close_location"],
+            shallow_breakout_max_depth_atr=float(structure_cfg.get("shallow_breakout_max_depth_atr", 0.50)),
+            shallow_breakout_max_close_location=float(structure_cfg.get("shallow_breakout_max_close_location", 0.30)),
         )
         base_factors["breakout_quality"] = quality
         base_factors["signal_type"] = {"value": signal_type}

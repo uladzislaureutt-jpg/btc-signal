@@ -651,3 +651,54 @@ def test_november_10_and_12_meaningful_breakdowns_still_pass_quality_gate():
         )
         assert vetoes == []
         assert quality["close_breakout_atr"] >= 0.20
+
+
+def test_december_28_shallow_short_rejected_before_false_breakdown_alert():
+    # Live production snapshot, 28 Dec 2026 07:59:59.999 UTC, row 574.
+    quality, vetoes = assess_trend_breakout_quality(
+        side="short", close=47980.8, live_price=47950.1,
+        ema_value=50526.75337116435, atr_value=873.7377024587104,
+        channel_level=48171.0,
+        extended_ema_distance_atr=6.0, extended_min_breakout_atr=0.20,
+        close_location=0.35184003403531583,
+    )
+    assert vetoes == ["shallow_breakout_weak_close"]
+    assert 0.20 < quality["close_breakout_atr"] < 0.25
+
+
+def test_november_and_december_strong_short_breaks_still_allowed():
+    # Frozen production fields, not optimized on subsequent prices.
+    for close, entry, ema_value, atr_value, previous_low, candle_location in [
+        (56190.0, 56190.0, 62000.0, 1178.4, 57884.4, 0.088),
+        (73177.4, 73155.6, 79400.0, 950.0, 73385.0, 0.183),
+        (71682.7, 71893.3, 78800.0, 950.0, 72688.0, 0.251),
+    ]:
+        _, vetoes = assess_trend_breakout_quality(
+            side="short", close=close, live_price=entry,
+            ema_value=ema_value, atr_value=atr_value,
+            channel_level=previous_low, extended_ema_distance_atr=6.0,
+            extended_min_breakout_atr=0.20, close_location=candle_location,
+        )
+        assert vetoes == []
+
+
+def test_long_and_short_shallow_breaks_symmetrically_need_clean_close():
+    for side, close, entry, level in [
+        ("long", 50220.0, 50220.0, 50000.0),
+        ("short", 49780.0, 49780.0, 50000.0),
+    ]:
+        quality, vetoes = assess_trend_breakout_quality(
+            side=side, close=close, live_price=entry, ema_value=50000.0,
+            atr_value=1000.0, channel_level=level,
+            extended_ema_distance_atr=6.0, extended_min_breakout_atr=0.20,
+            close_location=0.40,
+        )
+        assert quality["close_breakout_atr"] == 0.22
+        assert vetoes == ["shallow_breakout_weak_close"]
+        _, stronger = assess_trend_breakout_quality(
+            side=side, close=close, live_price=entry, ema_value=50000.0,
+            atr_value=1000.0, channel_level=level,
+            extended_ema_distance_atr=6.0, extended_min_breakout_atr=0.20,
+            close_location=0.15,
+        )
+        assert stronger == []
