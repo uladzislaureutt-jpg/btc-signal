@@ -203,3 +203,8 @@ external dispatch; availability must still be monitored.
 - Это **операционная гипотеза**: улучшение обнаружения и доставляемости
   проверяется регрессионными тестами, а доходность контртрендового входа
   не доказана независимым бэктестом.
+
+
+### Core 0.4.8: weak close on a shallow Donchian break
+
+For live 20-bar Donchian LONG/SHORT entries, if the closed candle has broken the prior channel by less than 0.50 ATR, the close must fall within the final 30% of the candle **in the breakout direction**. This veto catches the 28 Dec 2026 4H SHORT entry on the supplied OKX snapshot (0.218 ATR break and 35.2% close-distance from its low). The original channel and entry price checks still apply; FAST / EARLY / BASE / countertrend routes, ATR stops and target logic remain unchanged. The filter is an operational quality hypothesis and must be independently backtested before treating it as a profitability improvement. No historical Telegram messages are replayed.

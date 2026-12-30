@@ -187,6 +187,10 @@ structure:
   # Production Donchian entries: prevent weak late-stage breaks and reclaimed levels.
   extended_breakout_ema_distance_atr: 6.0
   extended_breakout_min_depth_atr: 0.20
+  # Weak Donchian breaks require a decisive close near the breakout-side
+  # candle extreme, not just a new wick low/high (symmetric LONG/SHORT).
+  shallow_breakout_max_depth_atr: 0.50
+  shallow_breakout_max_close_location: 0.30
   swing_extreme_lookback_bars: 180
   # Reset of same-side signals requires a meaningful close-based pullback.
   episode_reset_lookback_hours: 720
