@@ -825,6 +825,8 @@ def evaluate_trend_signal(
             shallow_breakout_max_depth_atr=float(structure_cfg.get("shallow_breakout_max_depth_atr", 0.50)),
             shallow_breakout_max_close_location=float(structure_cfg.get("shallow_breakout_max_close_location", 0.30)),
         )
+        if side == "long" and not long_ema_confirmed:
+            quality_vetoes.append("long_breakout_ema_unconfirmed")
         base_factors["breakout_quality"] = quality
         base_factors["signal_type"] = {"value": signal_type}
         if quality_vetoes:

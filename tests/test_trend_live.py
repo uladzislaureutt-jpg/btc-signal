@@ -703,3 +703,26 @@ def test_long_and_short_shallow_breaks_symmetrically_need_clean_close():
             close_location=0.15,
         )
         assert stronger == []
+
+
+def test_dec31_long_needs_two_closes_above_ema_even_on_deep_break():
+    # Synthetic EMA warmup with the Dec 31 channel, closes and live price.
+    frame = candles(260, freq="4h", trend=0.0)
+    frame["open"] = frame["close"] = 50270.0
+    frame["high"], frame["low"] = 50440.0, 49500.0
+    frame.loc[frame.index[-2], "close"] = 49975.4
+    frame.loc[frame.index[-1], ["open", "high", "low", "close"]] = [
+        49975.4, 51724.4, 49916.9, 51105.8,
+    ]
+    now = frame["close_time"].iloc[-1] + pd.Timedelta(minutes=5)
+    decision = evaluate_trend_signal(frame, config(), "test_perpetual", 51270.1, now=now)
+    assert decision.factors["breakout_quality"]["close_breakout_atr"] > 0.5
+    assert decision.state == "neutral"
+    assert decision.vetoes == ["long_breakout_ema_unconfirmed"]
+
+    frame.loc[frame.index[-2], "close"] = 50350.0
+    frame.loc[frame.index[-1], "open"] = 50350.0
+    confirmed = evaluate_trend_signal(frame, config(), "test_perpetual", 51270.1, now=now)
+    assert confirmed.state == "signal"
+    assert confirmed.side == "long"
+    assert confirmed.factors["signal_type"]["value"] == "trend_breakout"

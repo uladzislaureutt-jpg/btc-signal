@@ -1,4 +1,4 @@
-# BTC Signal Core 0.4.6
+# BTC Signal Core 0.4.9
 
 Сервис формирует редкие торговые сигналы по `BTCUSDT perpetual`:
 
@@ -14,7 +14,7 @@
 
 Сигнал строится только по завершённой 4H-свече:
 
-- `LONG`: закрытие выше максимума предыдущих 20 свечей и выше EMA200;
+- `LONG`: закрытие выше максимума предыдущих 20 свечей и два закрытия подряд выше EMA200;
 - `SHORT`: закрытие ниже минимума предыдущих 20 свечей и ниже EMA200;
 - `EARLY LONG`: пробой максимума закрытий последних 6 свечей минимум на 0,25 ATR **и одновременно** рост минимум на 1 ATR за 3 свечи, минимум 2 повышающихся закрытия, 2 закрытия подряд выше EMA200 и расстояние от EMA200 не менее 0,25 ATR;
 - `EARLY SHORT`: зеркально — пробой минимума закрытий последних 6 свечей минимум на 0,25 ATR **и одновременно** падение минимум на 1 ATR за 3 свечи, минимум 2 понижающихся закрытия, 2 закрытия подряд ниже EMA200 и расстояние от EMA200 не менее 0,25 ATR;
@@ -208,3 +208,7 @@ external dispatch; availability must still be monitored.
 ### Core 0.4.8: weak close on a shallow Donchian break
 
 For live 20-bar Donchian LONG/SHORT entries, if the closed candle has broken the prior channel by less than 0.50 ATR, the close must fall within the final 30% of the candle **in the breakout direction**. This veto catches the 28 Dec 2026 4H SHORT entry on the supplied OKX snapshot (0.218 ATR break and 35.2% close-distance from its low). The original channel and entry price checks still apply; FAST / EARLY / BASE / countertrend routes, ATR stops and target logic remain unchanged. The filter is an operational quality hypothesis and must be independently backtested before treating it as a profitability improvement. No historical Telegram messages are replayed.
+
+### Core 0.4.9
+
+Для обычного LONG по каналу Дончиана применяется то же подтверждение EMA200, что и для EARLY LONG (`early_long.ema_confirm_bars`, по умолчанию 2). При первом пересечении система записывает `long_breakout_ema_unconfirmed`. На следующей свече нужен самостоятельный сигнал. Пропущенный вход автоматически не переносится. Это исключает вход 31 декабря 2026 года, но может пропустить быстрый рост. Влияние на доходность не проверено.
